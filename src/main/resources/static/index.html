@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Smart Parking</title>
+    <style>
+        :root{
+            --asphalt:#1b1d21;
+            --asphalt-2:#26292e;
+            --line:#f4c430;
+            --green:#3ec987;
+            --red:#e05555;
+            --text:#eceef0;
+            --muted:#9aa0a6;
+        }
+        *{box-sizing:border-box; margin:0; padding:0;}
+        body{
+            background:var(--asphalt);
+            color:var(--text);
+            font-family:'Segoe UI', Roboto, Arial, sans-serif;
+            min-height:100vh;
+            padding:24px;
+        }
+        header{
+            display:flex;
+            align-items:center;
+            justify-content:space-between;
+            margin-bottom:24px;
+            border-bottom:3px dashed var(--line);
+            padding-bottom:16px;
+        }
+        header h1{
+            font-size:26px;
+            letter-spacing:1px;
+        }
+        header h1 span{color:var(--line);}
+        .api-status{
+            font-size:13px;
+            color:var(--muted);
+            display:flex;
+            align-items:center;
+            gap:6px;
+        }
+        .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);}
+        .dot.ok{background:var(--green);}
+        .dot.bad{background:var(--red);}
+
+        .panel{
+            background:var(--asphalt-2);
+            border-radius:10px;
+            padding:18px 20px;
+            margin-bottom:20px;
+            border:1px solid #33363c;
+        }
+        .panel h2{
+            font-size:15px;
+            color:var(--line);
+            text-transform:uppercase;
+            letter-spacing:1px;
+            margin-bottom:14px;
+        }
+        .row{display:flex; gap:10px; flex-wrap:wrap;}
+        input{
+            background:#15171a;
+            border:1px solid #3a3d43;
+            color:var(--text);
+            padding:9px 12px;
+            border-radius:6px;
+            font-size:14px;
+            flex:1;
+            min-width:160px;
+        }
+        input:focus{outline:1px solid var(--line);}
+        button{
+            background:var(--line);
+            color:#1b1d21;
+            border:none;
+            padding:9px 16px;
+            border-radius:6px;
+            font-weight:600;
+            cursor:pointer;
+            font-size:14px;
+        }
+        button:hover{filter:brightness(1.08);}
+        button.secondary{
+            background:transparent;
+            border:1px solid var(--muted);
+            color:var(--text);
+        }
+        button.danger{
+            background:var(--red);
+            color:#fff;
+        }
+
+        #slots{
+            display:grid;
+            grid-template-columns:repeat(auto-fill,minmax(190px,1fr));
+            gap:12px;
+        }
+        .slot-card{
+            background:#15171a;
+            border:1px solid #3a3d43;
+            border-radius:8px;
+            padding:14px;
+            position:relative;
+        }
+        .slot-card .num{font-size:18px; font-weight:700; margin-bottom:4px;}
+        .slot-card .status{
+            font-size:12px;
+            text-transform:uppercase;
+            letter-spacing:.5px;
+            display:inline-block;
+            padding:2px 8px;
+            border-radius:4px;
+            margin-bottom:10px;
+        }
+        .status.AVAILABLE{background:rgba(62,201,135,.15); color:var(--green);}
+        .status.BOOKED{background:rgba(224,85,85,.15); color:var(--red);}
+        .slot-card .vehicle{font-size:12px; color:var(--muted); margin-bottom:10px;}
+        .slot-card .actions{display:flex; gap:8px;}
+        .slot-card input{font-size:12px; padding:6px 8px;}
+        .slot-card button{font-size:12px; padding:6px 10px;}
+
+        .empty{color:var(--muted); font-size:14px; padding:10px 0;}
+        .toast{
+            position:fixed;
+            bottom:20px; right:20px;
+            background:#15171a;
+            border:1px solid var(--line);
+            color:var(--text);
+            padding:12px 18px;
+            border-radius:8px;
+            font-size:13px;
+            display:none;
+            max-width:320px;
+        }
+        .toast.show{display:block;}
+        .toast.err{border-color:var(--red);}
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>🅿️ Smart <span>Parking</span></h1>
+    <div class="api-status"><span class="dot" id="statusDot"></span><span id="statusText">checking API…</span></div>
+</header>
+
+<div class="panel">
+    <h2>Add a slot</h2>
+    <div class="row">
+        <input id="newSlotNumber" placeholder="Slot number, e.g. A1" />
+        <button onclick="addSlot()">Add Slot</button>
+        <button class="secondary" onclick="loadSlots()">Refresh</button>
+    </div>
+</div>
+
+<div class="panel">
+    <h2>All slots</h2>
+    <div id="slots"></div>
+    <div id="emptyMsg" class="empty" style="display:none;">No slots yet. Add one above.</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+    const API = "http://localhost:8080/api/parking";
+
+    function showToast(msg, isErr=false){
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.className = "toast show" + (isErr ? " err" : "");
+        setTimeout(()=> t.className = "toast", 2500);
+    }
+
+    async function checkStatus(){
+        const dot = document.getElementById('statusDot');
+        const text = document.getElementById('statusText');
+        try{
+            const res = await fetch(`${API}/slots`);
+            if(res.ok){
+                dot.className = "dot ok";
+                text.textContent = "API connected";
+            } else {
+                dot.className = "dot bad";
+                text.textContent = "API error " + res.status;
+            }
+        } catch(e){
+            dot.className = "dot bad";
+            text.textContent = "API not reachable (is backend running?)";
+        }
+    }
+
+    function formatTime(iso){
+        if(!iso) return "";
+        const d = new Date(iso);
+        return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    }
+
+    async function loadSlots(){
+        await checkStatus();
+        const container = document.getElementById('slots');
+        const emptyMsg = document.getElementById('emptyMsg');
+        container.innerHTML = "";
+        try{
+            const [slotsRes, bookingsRes] = await Promise.all([
+                fetch(`${API}/slots`),
+                fetch(`${API}/bookings`)
+            ]);
+            if(!slotsRes.ok) throw new Error("Failed to fetch slots");
+            const slots = await slotsRes.json();
+            const bookings = bookingsRes.ok ? await bookingsRes.json() : [];
+
+            // Map: slot id -> latest booking for that slot
+            const bookingBySlotId = {};
+            bookings.forEach(b => {
+                const sId = b.slot ? b.slot.id : b.slotId;
+                if(sId == null) return;
+                const existing = bookingBySlotId[sId];
+                if(!existing || new Date(b.bookingTime) > new Date(existing.bookingTime)){
+                    bookingBySlotId[sId] = b;
+                }
+            });
+
+            if(!slots.length){
+                emptyMsg.style.display = "block";
+                return;
+            }
+            emptyMsg.style.display = "none";
+
+            slots.forEach(slot => {
+                const card = document.createElement('div');
+                card.className = "slot-card";
+
+                const isBooked = slot.status === "BOOKED";
+                const booking = bookingBySlotId[slot.id];
+
+                card.innerHTML = `
+        <div class="num">${slot.slotNumber}</div>
+        <div class="status ${slot.status}">${slot.status}</div>
+        ${isBooked && booking ? `
+          <div class="vehicle">Vehicle: ${booking.vehicleNumber}</div>
+          <div class="vehicle">Booked: ${formatTime(booking.bookingTime)}</div>
+        ` : ""}
+        <div class="actions">
+          ${isBooked
+                    ? `<button class="danger" onclick="releaseSlot(${slot.id})">Release</button>`
+                    : `<input id="veh-${slot.id}" placeholder="Vehicle no." />
+               <button onclick="bookSlot(${slot.id})">Book</button>`
+                }
+        </div>
+      `;
+                container.appendChild(card);
+            });
+        } catch(e){
+            showToast("Could not load slots. Check backend.", true);
+        }
+    }
+
+    async function addSlot(){
+        const input = document.getElementById('newSlotNumber');
+        const slotNumber = input.value.trim();
+        if(!slotNumber){ showToast("Enter a slot number first", true); return; }
+
+        try{
+            const res = await fetch(`${API}/slots`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({ slotNumber })
+            });
+            if(!res.ok) throw new Error();
+            input.value = "";
+            showToast(`Slot ${slotNumber} added`);
+            loadSlots();
+        } catch(e){
+            showToast("Failed to add slot", true);
+        }
+    }
+
+    async function bookSlot(id){
+        const vehInput = document.getElementById(`veh-${id}`);
+        const vehicleNumber = vehInput ? vehInput.value.trim() : "";
+        if(!vehicleNumber){ showToast("Enter a vehicle number", true); return; }
+
+        try{
+            const res = await fetch(`${API}/book/${id}?vehicleNumber=${encodeURIComponent(vehicleNumber)}`, {
+                method: "POST"
+            });
+            if(!res.ok) throw new Error();
+            showToast("Slot booked");
+            loadSlots();
+        } catch(e){
+            showToast("Booking failed (maybe already booked?)", true);
+        }
+    }
+
+    async function releaseSlot(id){
+        try{
+            const res = await fetch(`${API}/release/${id}`, { method: "POST" });
+            if(!res.ok) throw new Error();
+            showToast("Slot released");
+            loadSlots();
+        } catch(e){
+            showToast("Release failed", true);
+        }
+    }
+
+    loadSlots();
+</script>
+
+</body>
+</html>
